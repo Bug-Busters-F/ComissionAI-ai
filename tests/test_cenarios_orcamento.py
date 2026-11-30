@@ -296,13 +296,10 @@ class TestRota(unittest.TestCase):
         finally:
             app.dependency_overrides.clear()
         self.assertEqual(len(j["resultados"]), 4)
-        e = j["resultados"][1]["enquadramento"]
-        self.assertEqual(set(e), {"cenario", "multiplicadorVolume", "totalVendasEscopo", "orcamentoTeto",
-                                  "custoTotalProjetado", "deltaProjetado", "statusEnquadramento",
-                                  "dentroDoOrcamento", "saldoOrcamento", "excedenteOrcamento",
-                                  "percentualUsoOrcamento"})
-        self.assertEqual(j["orcamento"]["valorEncaminhamento"], "31.25")
-        self.assertTrue(j["orcamento"]["aptoEncaminhamentoGerente"])
+        self.assertIsNone(j["resultados"][1]["enquadramento"])
+        self.assertIsNone(j["orcamento"])
+        self.assertEqual(j["calibracoes"], [])
+
 
 
 if __name__ == "__main__":

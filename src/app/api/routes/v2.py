@@ -11,13 +11,11 @@ from fastapi.responses import JSONResponse
 
 from app.core.agente import AgenteInterpretador
 from app.core.agente.hooks import HooksAjusteSobreBase
-from app.core.anomalias import servico as anomalias
 from app.core.services.artefatos import ServicoArtefatos
 from app.core.services.reinterpretador import ServicoReinterpretacao
 from app.core.simulacao import execucao_programa
 from app.core.simulacao.servico import ServicoSimulacao
 from app.providers import get_provider
-from app.schemas.anomalia import AnalisarAnomaliasRequest, AnalisarAnomaliasResponse
 from app.schemas.execucao import ExecutarProgramaErro, ExecutarProgramaRequest, ExecutarProgramaResponse
 from app.schemas.proposta import (
     AtualizarArtefatosRequest,
@@ -103,7 +101,12 @@ def simular(request: SimularRequest, servico: ServicoSimulacao = Depends(get_sim
     e `codigoAprovado`/`assinaturaPrograma` (de /gerar-programa, IA-2) para executar sem regerar o código.
     """
     _registrar("simular", request.contexto)
+    request = request.model_copy(update={"orcamento": None, "calibrar": False})
     resposta = servico.simular(request)
+    resposta.orcamento = None
+    resposta.calibracoes = []
+    for resultado in resposta.resultados:
+        resultado.enquadramento = None
     resposta.contexto = request.contexto
     return resposta
 
@@ -155,25 +158,8 @@ def atualizar_artefatos(
 
 
 @router.post(
-    "/anomalias/analisar",
-    summary="Detectar anomalias diárias de vendas por grupo comparável (IA-8)",
-    response_model=AnalisarAnomaliasResponse,
-)
-def analisar_anomalias(request: AnalisarAnomaliasRequest) -> AnalisarAnomaliasResponse:
-    """
-    Agrega as vendas por colaborador/dia, compara cada total com o grupo de mesma marca e cargo (IQR de
-    Tukey) e devolve os totais fora da faixa como indícios para conferência. Não usa LLM e não altera vendas.
-    """
-    _registrar("anomalias", request.contexto)
-    try:
-        return anomalias.analisar(request)
-    except anomalias.VolumeExcedido as e:
-        raise HTTPException(status_code=413, detail=str(e)) from e
-
-
-@router.post(
     "/executar-programa",
-    summary="Executar o programa Python aprovado no backend, item a item, no sandbox (IA-10 / BACK-9)",
+    summary="Executar o programa Python da campanha, item a item, no sandbox (IA-10 / BACK-9)",
     response_model=ExecutarProgramaResponse,
     responses={422: {"model": ExecutarProgramaErro, "description": "Programa rejeitado ou falha na execução."},
                413: {"description": "Itens acima de EXEC_MAX_ITENS."}},
