@@ -23,8 +23,8 @@ from app.main import app  # noqa: E402
 from exportar_contratos import DESTINO, schemas  # noqa: E402
 from test_cenarios_orcamento import registry_sem_chamadas, sem_llm  # noqa: E402
 
-ANOMALIAS = "/api/v2/anomalias/analisar"
-CORPO_ANOMALIAS = {"competencia": "2025-11", "vendas": []}
+ROTA_ARTEFATOS = "/api/v2/atualizar-artefatos"
+CORPO_ARTEFATOS = {"bloco": {"idLocal":"r1", "taxa":"0.05"}}
 
 # ---------------------------------------------------------------- payload no formato do backend (BACK-10)
 CONTEXTO = {"campanhaId": "42", "revisao": 3, "execucaoId": "exec-9f1", "usuarioSolicitanteId": "user-7",
@@ -88,22 +88,22 @@ class Base(unittest.TestCase):
 class TestChaveInterna(Base):
     def test_sem_chave_configurada_rotas_abertas_em_desenvolvimento(self):
         with patch.object(settings, "ai_service_api_key", ""):
-            self.assertEqual(self.client.post(ANOMALIAS, json=CORPO_ANOMALIAS).status_code, 200)
+            self.assertEqual(self.client.post(ROTA_ARTEFATOS, json=CORPO_ARTEFATOS).status_code, 200)
 
     def test_chave_ausente_ou_errada(self):
         with patch.object(settings, "ai_service_api_key", "segredo-123"):
             for headers in ({}, {"X-Internal-Api-Key": "errada"}, {"X-Internal-Api-Key": ""}):
-                r = self.client.post(ANOMALIAS, json=CORPO_ANOMALIAS, headers=headers)
+                r = self.client.post(ROTA_ARTEFATOS, json=CORPO_ARTEFATOS, headers=headers)
                 self.assertEqual(r.status_code, 401)
                 self.assertEqual(r.json()["error_code"], "CHAVE_INTERNA_INVALIDA")
                 self.assertIn("X-Correlation-Id", r.headers)
 
     def test_chave_correta_e_header_configuravel(self):
         with patch.object(settings, "ai_service_api_key", "segredo-123"):
-            ok = self.client.post(ANOMALIAS, json=CORPO_ANOMALIAS, headers={"X-Internal-Api-Key": "segredo-123"})
+            ok = self.client.post(ROTA_ARTEFATOS, json=CORPO_ARTEFATOS, headers={"X-Internal-Api-Key": "segredo-123"})
             self.assertEqual(ok.status_code, 200)
             with patch.object(settings, "ai_service_auth_header", "X-Outra-Chave"):
-                r = self.client.post(ANOMALIAS, json=CORPO_ANOMALIAS, headers={"X-Outra-Chave": "segredo-123"})
+                r = self.client.post(ROTA_ARTEFATOS, json=CORPO_ARTEFATOS, headers={"X-Outra-Chave": "segredo-123"})
                 self.assertEqual(r.status_code, 200)
 
     def test_health_e_documentacao_livres(self):
@@ -114,21 +114,21 @@ class TestChaveInterna(Base):
     def test_obrigatoria_sem_chave_recusa(self):
         with patch.object(settings, "ai_service_api_key", ""), \
                 patch.object(settings, "ai_inbound_auth_obrigatoria", True):
-            r = self.client.post(ANOMALIAS, json=CORPO_ANOMALIAS)
+            r = self.client.post(ROTA_ARTEFATOS, json=CORPO_ARTEFATOS)
             self.assertEqual((r.status_code, r.json()["error_code"]), (503, "AUTH_NAO_CONFIGURADA"))
             self.assertEqual(self.client.get("/health").status_code, 200)
 
     def test_chave_nunca_vai_para_o_log(self):
         with patch.object(settings, "ai_service_api_key", "segredo-123"), \
                 self.assertLogs(level=logging.INFO) as logs:
-            self.client.post(ANOMALIAS, json=CORPO_ANOMALIAS, headers={"X-Internal-Api-Key": "segredo-123"})
-            self.client.post(ANOMALIAS, json=CORPO_ANOMALIAS, headers={"X-Internal-Api-Key": "segredo-errado"})
+            self.client.post(ROTA_ARTEFATOS, json=CORPO_ARTEFATOS, headers={"X-Internal-Api-Key": "segredo-123"})
+            self.client.post(ROTA_ARTEFATOS, json=CORPO_ARTEFATOS, headers={"X-Internal-Api-Key": "segredo-errado"})
         self.assertFalse(any("segredo" in linha for linha in logs.output))
 
 
 class TestCorrelacao(Base):
     def test_devolve_o_id_recebido(self):
-        r = self.client.post(ANOMALIAS, json=CORPO_ANOMALIAS, headers={"X-Correlation-Id": "back-req-1"})
+        r = self.client.post(ROTA_ARTEFATOS, json=CORPO_ARTEFATOS, headers={"X-Correlation-Id": "back-req-1"})
         self.assertEqual(r.headers["X-Correlation-Id"], "back-req-1")
 
     def test_gera_quando_ausente_ou_invalido(self):
@@ -154,7 +154,7 @@ class TestCorrelacao(Base):
         nivel = log.level
         log.setLevel(logging.INFO)
         try:
-            self.client.post(ANOMALIAS, json=CORPO_ANOMALIAS, headers={"X-Correlation-Id": "corr-77"})
+            self.client.post(ROTA_ARTEFATOS, json=CORPO_ARTEFATOS, headers={"X-Correlation-Id": "corr-77"})
         finally:
             log.removeHandler(coletor)
             log.setLevel(nivel)
@@ -163,10 +163,10 @@ class TestCorrelacao(Base):
 
 class TestCatalogoErros(Base):
     def test_validacao(self):
-        r = self.client.post(ANOMALIAS, json={"competencia": "11/2025", "vendas": []})
+        r = self.client.post(ROTA_ARTEFATOS, json={"competencia": "11/2025", "vendas": []})
         corpo = r.json()
         self.assertEqual((r.status_code, corpo["error_code"]), (422, "VALIDACAO_ENTRADA"))
-        self.assertEqual(corpo["erros"][0]["loc"], ["body", "competencia"])
+        self.assertEqual(corpo["erros"][0]["loc"], ["body", "bloco"])
         self.assertIsInstance(corpo["detail"], str)
 
     def test_nao_encontrado(self):
@@ -176,9 +176,9 @@ class TestCatalogoErros(Base):
         self.assertEqual(self.client.get("/rota-inexistente").json()["error_code"], "NAO_ENCONTRADO")
 
     def test_volume(self):
-        with patch.object(settings, "anomalia_max_vendas", 1):
-            corpo = {"competencia": "2025-11", "vendas": [venda_dto(1, 10), venda_dto(2, 20)]}
-            r = self.client.post(ANOMALIAS, json=corpo)
+        with patch.object(settings, "exec_max_itens", 1):
+            corpo = {"codigoFonte":"def calcular_comissao(venda): return 1", "itens":[{"id":"a","venda":{}},{"id":"b","venda":{}}]}
+            r = self.client.post("/api/v2/executar-programa", json=corpo)
         self.assertEqual((r.status_code, r.json()["error_code"]), (413, "VOLUME_EXCEDIDO"))
 
     def test_todo_codigo_tem_status_e_acao(self):
@@ -195,7 +195,7 @@ class TestPayloadDoBackend(Base):
         cliente = TestClient(app)
         cls.sim = cliente.post("/api/v2/simular", json=SIMULAR_BACKEND, headers={"X-Correlation-Id": "c-1"})
         app.dependency_overrides.clear()
-        cls.anom = cliente.post(ANOMALIAS, json={
+        cls.anom = cliente.post("/api/v2/anomalias/analisar", json={
             "contexto": CONTEXTO, "competencia": "2025-11", "versoesFontes": VERSOES_FONTES,
             "vendas": [venda_dto(i, 1000 + i * 10) for i in range(1, 10)], "dadosRh": [RH_DTO]})
 
@@ -203,7 +203,9 @@ class TestPayloadDoBackend(Base):
         self.assertEqual(self.sim.status_code, 200, self.sim.text)
         corpo = self.sim.json()
         self.assertEqual(len(corpo["resultados"]), 4)
-        self.assertEqual(corpo["statusSugestoes"], "OK")
+        self.assertEqual(corpo["statusSugestoes"], "NAO_SOLICITADA")
+        self.assertIsNone(corpo["orcamento"])
+        self.assertEqual(corpo["calibracoes"], [])
         self.assertEqual(self.sim.headers["X-Correlation-Id"], "c-1")
 
     def test_identificadores_propagados(self):
@@ -222,13 +224,9 @@ class TestPayloadDoBackend(Base):
     def test_pendencias_aceitas_viram_riscos(self):
         self.assertEqual(len(self.sim.json()["riscos"]), 1)
 
-    def test_anomalias_aceitam_o_recorte(self):
-        self.assertEqual(self.anom.status_code, 200, self.anom.text)
-        corpo = self.anom.json()
-        self.assertEqual(corpo["versaoFontes"]["hashRecorte"], "a" * 64)
-        self.assertEqual(corpo["contexto"]["usuarioSolicitanteId"], "user-7")
-        # dadosRh informado é a referência: só MATRIC-1 existe no RH
-        self.assertEqual(corpo["resumo"]["vendasComErroCarga"], 8)
+    def test_anomalias_nao_sao_mais_expostas(self):
+        self.assertEqual(self.anom.status_code, 404)
+        self.assertNotIn("/api/v2/anomalias/analisar", self.client.get("/openapi.json").json()["paths"])
 
 
 class TestSchemasExportados(unittest.TestCase):
